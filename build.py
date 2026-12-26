@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import sys
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -82,4 +83,5 @@ if __name__ == "__main__":
     output = Path(sys.argv[1])
     output.mkdir(exist_ok=True)
     (output / "index.html").write_text(page.replace("CATALOG_JSON", encoded))
+    shutil.copy("og-image.png", output)
     print(f"Built {sum(map(len, catalog.values()))} models across {len(catalog)} months")
