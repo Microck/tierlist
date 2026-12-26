@@ -40,7 +40,7 @@ nav button:hover:not(:disabled),nav button[aria-pressed=true]{color:white;backgr
 nav button[aria-pressed=true]{border-color:#fff}
 #board{display:grid;gap:2px;background:black;border:2px solid black}
 .row{display:flex;background:#171717;min-height:clamp(65px,9vh,94px)}
-.rank{width:13.5%;min-width:52px;border-right:2px solid black;color:#141418;font-size:28px;font-weight:700;border-radius:0}
+.rank{padding:5px;overflow-wrap:anywhere;white-space:normal;width:13.5%;min-width:52px;border-right:2px solid black;color:#141418;font-size:28px;font-weight:700;border-radius:0}
 .items{flex:1;flex-wrap:wrap;gap:8px;padding:10px;min-width:0}
 .over,.row:has(.rank:hover){box-shadow:inset 0 0 0 2px #ffffff60}
 .tile{background:black;border:1px solid black;height:44px;padding:0 14px;gap:10px;cursor:grab;max-width:100%}
@@ -53,7 +53,7 @@ nav button[aria-pressed=true]{border-color:#fff}
 footer{margin:23px 0 12px;gap:10px;flex-wrap:wrap}
 strong{font-size:17px;letter-spacing:-.4px}
 #count{color:#aaaab1;margin-left:7px;font-size:14px}
-#add, #remove{border:1px solid #454549;padding:8px 12px}
+#addTier,#add,#remove{border:1px solid #454549;padding:8px 12px}
 #search{width:180px;margin:0}
 #month,#search{background:#171717;color:white;border:1px solid #454549;border-radius:7px;padding:8px;font:14px Arial}
 #remove{margin-left:auto}
@@ -65,7 +65,10 @@ p{font-size:14px;color:#aaaab1;margin:15px 0;line-height:1.5}
 dialog{background:#171717;border:1px solid #44444a;border-radius:14px;color:white;width:min(410px,94%);padding:24px}
 dialog::backdrop{background:#000a}
 h2{margin:0 0 20px;font-size:21px}
-input{display:block;width:100%;margin:8px 0 20px;padding:12px;background:#141417;border:1px solid #505054;border-radius:7px;font-weight:400}
+dialog select,input{display:block;width:100%;margin:8px 0 20px;padding:12px;background:#141417;border:1px solid #505054;border-radius:7px;font-weight:400}
+#tierColor{height:44px;padding:4px;cursor:pointer}
+.rank.long{font-size:clamp(13px,2vw,18px)}
+#addTier{margin:10px 0 0 auto}
 dialog .actions{justify-content:flex-end}
 [hidden]{display:none}
 #preview{width:min(720px,94%)}
@@ -100,6 +103,7 @@ nav button{font-size:14px;gap:5px}
 <button><svg viewBox="0 0 24 24"><path d="m4 15 13-13 5 5L9 20l-6 1zm10-10 5 5"/></svg>Custom</button>
 </nav>
 <div id="board"></div>
+<button id="addTier"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>Add tier</button>
 <footer><div><strong>Unranked</strong><span id="count"></span></div>
 <select id="month" aria-label="Model release month">
 <option value="recent">Last 3 months</option>
@@ -112,6 +116,15 @@ nav button{font-size:14px;gap:5px}
 <p id="hint" aria-live="polite"></p>
 <p id="warning" hidden>Browser storage is unavailable or full. Export before closing this page.</p>
 </main>
+<dialog id="tierEditor" aria-labelledby="tierHeading">
+<form id="tierForm">
+<h2 id="tierHeading">Add tier</h2>
+<label>Name<input id="tierName" maxlength="16" required pattern=".*\S.*" placeholder="S+" autofocus></label>
+<label>Position<select id="tierPosition"></select></label>
+<label>Color<input type="color" id="tierColor" value="#ffa6d8"></label>
+<div class="actions"><button type="button" onclick="tierEditor.close()">Cancel</button><button class="primary">Add tier</button></div>
+</form>
+</dialog>
 <dialog id="editor">
 <form id="entry">
 <h2>Add item</h2>
@@ -261,8 +274,16 @@ const modelGrades=['S','A+','A','B','C','D']
 const standardGrades=['S','A','B','C','D','F']
 const colors={S:'#ef8480','A+':'#f19b74',A:'#f6ba7c',B:'#fae48a',C:'#9de1a2',D:'#89c7fa',F:'#8881fa'}
 const tabs=[...document.querySelectorAll('nav button')]
-const tray=standardGrades.length
-const removedPresets=tray+1
+function defaultTiers(index){
+ return (index===0?modelGrades:standardGrades).map(name=>({name,color:colors[name]}))
+}
+function ink(color){
+ const rgb=color.slice(1).match(/../g).map(hex=>{
+  const c=parseInt(hex,16)/255
+  return c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4
+ })
+ return 0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2]>0.179?'black':'white'
+}
 const months=Object.keys(releases).sort().reverse()
 const recentMonths=months.slice(0,3)
 for(const key of months){
@@ -276,19 +297,25 @@ function matchesMonth(item){
  if(month.value==='recent')return recentMonths.includes(item.month)
  return item.month===month.value
 }
-function initial(index){
+function initial(index,tiers=defaultTiers(index)){
+ const tray=tiers.length
  const rows=Array.from({length:tray+1},()=>[])
  if(index===0)rows[tray]=months.flatMap(month=>releases[month].map(([name,icon])=>({name,icon,text:name,month})))
  if(index===1)rows[tray]=Object.entries(harnesses).map(([name,icon])=>({name,icon,text:''}))
- return rows
+ return {tiers,rows}
 }
 function restore(index,key){
- const fresh=initial(index)
- let saved
- try{saved=JSON.parse(localStorage.getItem(key))}catch{warning.hidden=false}
- if(!saved||index===2)return saved??fresh
+ let saved,tiers
+ try{
+  saved=JSON.parse(localStorage.getItem(key))
+  tiers=JSON.parse(localStorage.getItem(key+'.tiers'))
+ }catch{warning.hidden=false}
+ const fresh=initial(index,tiers??defaultTiers(index))
+ if(!saved)return fresh
+ if(index===2)return {tiers:fresh.tiers,rows:saved}
+ const tray=fresh.tiers.length
 
- const available=new Map(fresh[tray].map(item=>[item.name,item]))
+ const available=new Map(fresh.rows[tray].map(item=>[item.name,item]))
  const rows=saved.map(row=>row.map(item=>{
   if(!item.icon)return item
   const preset=available.get(item.name)??(index===0?item:null)
@@ -296,12 +323,12 @@ function restore(index,key){
   return preset
  }).filter(Boolean))
  rows[tray].unshift(...available.values())
- return rows
+ return {tiers:fresh.tiers,rows}
 }
 const lists=tabs.map((tab,index)=>{
  const key=index===0?'tierlist.releases.2026':'tierlist.'+tab.textContent
  tab.onclick=()=>{current=lists[index];draw()}
- return {key,index,tiers:index===0?modelGrades:standardGrades,rows:restore(index,key),undo:[]}
+ return {key,index,...restore(index,key),undo:[]}
 })
 let current=lists[0], selected
 function select(item){
@@ -311,32 +338,64 @@ function select(item){
  }
  remove.hidden=!item
  hint.textContent=item?item.name+' · Choose a tier or tap the unranked area to move this item.':
-  current.rows.some((row,i)=>i!==removedPresets&&row.length)?'Drag items into tiers, or tap an item and then a tier.':'Add your first item with text, a logo, or both.'
+  current.rows.some((row,i)=>i<=current.tiers.length&&row.length)?'Drag items into tiers, or tap an item and then a tier.':'Add your first item with text, a logo, or both.'
 }
-function update(rows,remember=true){
+function update({rows,tiers=current.tiers},remember=true){
  if(remember){
-  current.undo.push(current.rows)
+  current.undo.push({rows:current.rows,tiers:current.tiers})
   if(current.undo.length>30)current.undo.shift()
  }
+ const key=current.key
  current.rows=rows
- try{localStorage.setItem(current.key,JSON.stringify(rows))}catch{warning.hidden=false}
+ current.tiers=tiers
+ try{
+  const previous=localStorage.getItem(key+'.tiers')
+  const layout=JSON.stringify(tiers)
+  if(previous!==layout)localStorage.setItem(key+'.tiers',layout)
+  try{localStorage.setItem(key,JSON.stringify(rows))}
+  catch(error){
+   if(previous===layout)throw error
+   if(previous===null)localStorage.removeItem(key+'.tiers')
+   else localStorage.setItem(key+'.tiers',previous)
+   throw error
+  }
+ }catch{warning.hidden=false}
  draw()
+}
+addTier.onclick=()=>{
+ tierForm.reset()
+ tierPosition.replaceChildren(...current.tiers.map(({name},i)=>new Option('Above '+name,i)))
+ tierPosition.add(new Option('At the bottom',current.tiers.length))
+ tierPosition.value=current.tiers.length
+ tierEditor.showModal()
+}
+tierForm.onsubmit=e=>{
+ e.preventDefault()
+ const name=tierName.value.trim()
+ const position=Number(tierPosition.value)
+ const tiers=current.tiers.slice(),rows=current.rows.slice()
+ tiers.splice(position,0,{name,color:tierColor.value})
+ rows.splice(position,0,[])
+ update({tiers,rows})
+ tierEditor.close()
+ board.children[position].firstChild.focus()
 }
 undo.onclick=()=>update(current.undo.pop(),false)
 reset.onclick=()=>{
- if(confirm('Restore this list to its starting layout? This also removes added items.'))update(initial(current.index))
+ if(confirm('Restore this list to its starting layout? This removes added tiers and items.'))update(initial(current.index))
 }
 function move(index,before){
  if(!selected||before===selected)return
  const rows=current.rows.map(row=>row.filter(item=>item!==selected))
  if(index===null&&selected.icon){
+  const removedPresets=current.tiers.length+1
   rows[removedPresets]??=[]
   rows[removedPresets].push(selected)
  }else if(index!==null){
   const row=rows[index]
   row.splice(before?row.indexOf(before):row.length,0,selected)
  }
- update(rows)
+ update({rows})
 }
 remove.onclick=()=>move(null)
 function itemImage(item){
@@ -382,6 +441,7 @@ function tile(item){
 }
 function populate(container,index){
  const area=container.querySelector('.items')||container
+ const tray=current.tiers.length
  const items=current.rows[index]
  let visible=items
  if(index===tray&&current.index===0)visible=items.filter(matchesMonth)
@@ -407,11 +467,15 @@ function populate(container,index){
 function draw(){
  tabs.forEach((tab,i)=>tab.ariaPressed=String(i===current.index))
  board.replaceChildren()
- current.tiers.forEach((grade,index)=>{
+ current.tiers.forEach(({name,color},index)=>{
   const row=document.createElement('div')
   row.className='row'
-  row.innerHTML='<button class="rank">'+grade+'</button><div class="items"></div>'
-  row.firstChild.style.background=colors[grade]
+  row.innerHTML='<button class="rank"></button><div class="items"></div>'
+  const rank=row.firstChild
+  rank.textContent=name
+  rank.classList.toggle('long',name.length>2)
+  rank.style.background=color
+  rank.style.color=ink(color)
   populate(row,index)
   board.append(row)
  })
@@ -421,7 +485,7 @@ function draw(){
  drawTray()
 }
 function drawTray(){
- populate(pool,tray)
+ populate(pool,current.tiers.length)
  count.textContent=pool.childElementCount
  select(null)
 }
@@ -453,14 +517,30 @@ entry.onsubmit=async e=>{
   const src=file?await resize(file):null
   if(!editor.open)return
   const rows=current.rows.slice()
+  const tray=current.tiers.length
   search.value=''
   rows[tray]=[...rows[tray],{name:text||file.name,text,src}]
-  update(rows)
+  update({rows})
   editor.close()
  }catch{help.textContent='Could not read that logo. Try a PNG or JPEG.'}
  finally{submitItem.disabled=false}
 }
 draw()
+function drawTierLabel(ctx,name,color,center,height){
+ ctx.fillStyle=ink(color)
+ ctx.font='bold 88px Arial'
+ ctx.textAlign='center'
+ const labels=[name]
+ if(ctx.measureText(name).width>190&&name.includes(' ')){
+  const spaces=Array.from(name.matchAll(/ /g),match=>match.index)
+  const split=spaces.sort((a,b)=>Math.abs(a-name.length/2)-Math.abs(b-name.length/2))[0]
+  labels.splice(0,1,name.slice(0,split),name.slice(split+1))
+ }
+ const width=Math.max(...labels.map(label=>ctx.measureText(label).width))
+ const size=Math.min(88,88*186/width,(height-8)/labels.length)
+ ctx.font='bold '+size+'px Arial'
+ labels.forEach((label,j)=>ctx.fillText(label,109,center+size*(j-(labels.length-1)/2+0.05)))
+}
 save.onclick=async()=>{
  const {rows,index,tiers}=current
  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')
@@ -506,12 +586,10 @@ save.onclick=async()=>{
    const height=heights[i]-4
    ctx.fillStyle='#171717'
    ctx.fillRect(218,y,1378,height)
-   ctx.fillStyle=colors[tiers[i]]
+   const {name,color}=tiers[i]
+   ctx.fillStyle=color
    ctx.fillRect(4,y,210,height)
-   ctx.fillStyle='black'
-   ctx.font='bold 88px Arial'
-   ctx.textAlign='center'
-   ctx.fillText(tiers[i],109,y+height/2+4)
+   drawTierLabel(ctx,name,color,y+height/2,height)
    ctx.textAlign='left'
    ctx.font=font
    const step=steps[i]
