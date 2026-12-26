@@ -322,9 +322,10 @@ save.onclick=async()=>{
  try{
   await Promise.all(lines.flat(2).map(item=>item.img?.decode()))
   canvas.width=1600
+  const footerHeight=60
   const minimum=lines.map((group,i)=>group.length*steps[i]+24)
-  const heights=minimum.map(h=>Math.max(266,h))
-  let overflow=heights.reduce((sum,h)=>sum+h,4)-1600
+  const heights=minimum.map(h=>Math.max((canvas.width-footerHeight-4)/tiers.length,h))
+  let overflow=heights.reduce((sum,h)=>sum+h,4+footerHeight)-canvas.width
   while(overflow>0){
    const flexible=heights.filter((h,i)=>h>minimum[i]).length
    if(!flexible)break
@@ -335,7 +336,7 @@ save.onclick=async()=>{
     overflow-=trim
    })
   }
-  canvas.height=1600+overflow
+  canvas.height=canvas.width+overflow
   ctx.fillStyle='black'
   ctx.fillRect(0,0,canvas.width,canvas.height)
   ctx.textBaseline='middle'
@@ -375,6 +376,10 @@ save.onclick=async()=>{
    })
    y+=heights[i]
   })
+  ctx.font='bold 30px Arial'
+  ctx.fillStyle='#ccc'
+  ctx.textAlign='right'
+  ctx.fillText('ai-tierlist.micr.dev',canvas.width-22,y+footerHeight/2)
   const link=document.createElement('a')
   link.download=tabs[index].textContent.toLowerCase()+'.png'
   link.href=canvas.toDataURL()
